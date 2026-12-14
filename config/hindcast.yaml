@@ -1,0 +1,14 @@
+# Edit these after inspecting a representative yearly file.
+input_glob: "/g/data/ia39/WP3/release/CCHaPS/release/WP3/cchaps/CSIRO/hindcast/ERA5/BARRA-R2_ORAS5_TPXO_WHACS/BARRA-R2_WHACS/SCHISM-WWMIII-v5.9/national-mesh/1hr/hs/*.nc"
+variable: "hs"
+time_dim: "time"
+node_dim: "node"
+output_root: "/scratch/v95/wave-climate-analysis"
+# Explicitly list the year and source file in the manifest; do not infer years from filenames.
+manifest: "config/hindcast_manifest.csv"
+min_hours_per_day: 24
+# The daily stage assumes one observation per hour, midnight-aligned daily bins.
+# For calendars without Gregorian dates, adapt the year/date logic before production.
+node_chunk: 10000
+baseline_start: 2001
+baseline_end: 2020

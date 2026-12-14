@@ -1,0 +1,1 @@
+Follow CLAUDE.md as the scientific specification. Prefer small, tested changes. Never change percentile reference periods, strict inequalities, calendar rules, or spell continuity without highlighting the change. Check node/time axis ordering, missing days, and Dask memory use. Do not run full data on login nodes. Use pytest and report what was actually tested.

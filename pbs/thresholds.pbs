@@ -1,0 +1,13 @@
+#!/bin/bash
+#PBS -P v95
+#PBS -q normal
+#PBS -l ncpus=4
+#PBS -l mem=48GB
+#PBS -l walltime=04:00:00
+#PBS -l jobfs=10GB
+#PBS -l storage=scratch/v95+gdata/REPLACE_PROJECT
+#PBS -l wd
+set -euo pipefail
+: "${NODE_START:?required}"; : "${NODE_STOP:?required}"; : "${ENV_PYTHON:?required}"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+"$ENV_PYTHON" -m waveclim.cli thresholds --node-start "$NODE_START" --node-stop "$NODE_STOP"

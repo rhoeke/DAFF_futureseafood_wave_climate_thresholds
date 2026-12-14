@@ -1,0 +1,11 @@
+# Wave climate analysis: authoritative project rules
+- Input: hourly Hs in one NetCDF file per year (variable and dimensions configurable).
+- Save daily maximum Hs to /scratch/v95/wave-climate-analysis/daily_max.
+- Outputs: monthly counts of daily max >2.5 m and >6 m; monthly percentages of daily max < P10 and > P90; monthly count of days in runs of >=2 consecutive P90 exceedance days.
+- P10/P90 are node-specific, NOT month- or season-specific, from all daily maxima for (a) full hindcast and (b) inclusive 2001-2020.
+- Strict < and >. A qualifying spell day has an adjacent exceedance day; continuity across calendar and file boundaries; missing data breaks runs.
+- Preserve missing-data validity, test calendar and partial months, never silently fill missing observations.
+- Do not run multi-terabyte analyses on login nodes. Benchmark a small block on compute nodes first.
+- Prefer bounded node-block processing and explicit PBS jobs; no unnecessary whole-domain rechunking.
+- Ask for scientific approval before changing metrics or baseline definitions.
+- Opus: scientific architecture/review; Sonnet: implementation; Copilot: targeted edits and independent review.

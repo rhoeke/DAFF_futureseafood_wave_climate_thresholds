@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "waveclim"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "xarray>=2024.1", "dask[array]>=2024.1", "netCDF4>=1.6", "h5netcdf>=1.3", "pyyaml>=6"]
+[project.optional-dependencies]
+test = ["pytest>=7"]
+[project.scripts]
+waveclim = "waveclim.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
