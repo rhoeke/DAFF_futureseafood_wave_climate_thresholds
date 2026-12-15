@@ -1,0 +1,21 @@
+#!/bin/bash
+#PBS -N waveclim-batch
+#PBS -P v95
+#PBS -q normal
+#PBS -l ncpus=48
+#PBS -l mem=190GB
+#PBS -l walltime=05:00:00
+#PBS -l jobfs=1GB
+#PBS -l storage=scratch/v95+gdata/v95+gdata/ia39+gdata/xp65
+#PBS -l wd
+#PBS -j oe
+# Thresholds, daily and monthly files for many node blocks on one node.
+# Whole mesh by default; part of it with: qsub -v BLOCKS=0-31 pbs/batch.pbs
+# Finished files are skipped, so resubmit the same command to resume.
+# Each worker peaks at about 4.5 GB, so 32 workers need about 145 GB.
+module use /g/data/xp65/public/modules
+module load conda/analysis3-26.11
+set -euo pipefail
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+python3 -m waveclim.cli batch ${BLOCKS:+--blocks "$BLOCKS"} ${YEARS:+--years "$YEARS"} --workers "${WORKERS:-32}"

@@ -1,0 +1,21 @@
+#!/bin/bash
+#PBS -N waveclim-merge
+#PBS -P v95
+#PBS -q normal
+#PBS -l ncpus=12
+#PBS -l mem=48GB
+#PBS -l walltime=05:00:00
+#PBS -l jobfs=1GB
+#PBS -l storage=scratch/v95+gdata/v95+gdata/ia39+gdata/xp65
+#PBS -l wd
+#PBS -j oe
+# One whole-mesh daily and monthly file per year, after batch.pbs has finished every block.
+#   qsub -v OUT_DIR=/path/to/output pbs/merge.pbs
+# Finished files are skipped, so resubmit the same command to resume.
+module use /g/data/xp65/public/modules
+module load conda/analysis3-26.11
+set -euo pipefail
+: "${OUT_DIR:?submit with -v OUT_DIR=/path/to/output}"
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+python3 -m waveclim.cli merge --out-dir "$OUT_DIR" ${YEARS:+--years "$YEARS"} --workers "${WORKERS:-12}"

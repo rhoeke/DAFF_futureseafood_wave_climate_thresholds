@@ -1,0 +1,28 @@
+#!/bin/bash
+#PBS -N waveclim-bench
+#PBS -P v95
+#PBS -q normal
+#PBS -l ncpus=4
+#PBS -l mem=16GB
+#PBS -l walltime=01:00:00
+#PBS -l jobfs=1GB
+#PBS -l storage=scratch/v95+gdata/v95+gdata/ia39+gdata/xp65
+#PBS -l wd
+#PBS -j oe
+# One chunk-aligned 5036-node block: thresholds for 1981-2025, then 2001 daily and monthly.
+# Writes to its own folder, never to the production output_root.
+module use /g/data/xp65/public/modules
+module load conda/analysis3-26.11
+set -euo pipefail
+NODE_START="${NODE_START:-700004}"
+NODE_STOP=$((NODE_START + 5036))
+OUT="/scratch/v95/$USER/waveclim-benchmark/${PBS_JOBID:-manual}"
+mkdir -p "$OUT"
+sed "s#^output_root:.*#output_root: \"$OUT\"#" config/hindcast.yaml > "$OUT/config.yaml"
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+run() { echo "== $*"; /usr/bin/time -f '%e s elapsed, %U s CPU, %M kB peak' python3 -m waveclim.cli --config "$OUT/config.yaml" "$@"; }
+run thresholds --node-start "$NODE_START" --node-stop "$NODE_STOP"
+run fractions --year 2001 --node-start "$NODE_START" --node-stop "$NODE_STOP"
+run monthly-fractions --year 2001 --node-start "$NODE_START" --node-stop "$NODE_STOP"
+du -ab "$OUT"

@@ -5,10 +5,10 @@
 #PBS -l mem=48GB
 #PBS -l walltime=04:00:00
 #PBS -l jobfs=10GB
-#PBS -l storage=scratch/v95+gdata/REPLACE_PROJECT
+#PBS -l storage=scratch/v95+gdata/v95+gdata/ia39+gdata/xp65
 #PBS -l wd
 set -euo pipefail
-# Supply YEAR and ENV_PYTHON using qsub -v or environment; replace gdata project above.
+# Supply YEAR and ENV_PYTHON using qsub -v or environment.
 : "${YEAR:?submit with -v YEAR=2001,ENV_PYTHON=/path/to/python}"
 : "${ENV_PYTHON:?set Python executable in your prepared environment}"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1

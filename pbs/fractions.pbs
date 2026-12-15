@@ -4,9 +4,14 @@
 #PBS -l ncpus=4
 #PBS -l mem=32GB
 #PBS -l walltime=04:00:00
-#PBS -l storage=scratch/v95+gdata/REPLACE_PROJECT
+#PBS -l storage=scratch/v95+gdata/v95+gdata/ia39+gdata/xp65
 #PBS -l wd
+# Shared environment; override with qsub -v ENV_PYTHON=/path/to/python.
+module use /g/data/xp65/public/modules
+module load conda/analysis3-26.11
 set -euo pipefail
-: "${YEAR:?required}"; : "${NODE_START:?required}"; : "${NODE_STOP:?required}"; : "${ENV_PYTHON:?required}"
+: "${YEAR:?required}"; : "${NODE_START:?required}"; : "${NODE_STOP:?required}"
+ENV_PYTHON="${ENV_PYTHON:-python3}"
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 "$ENV_PYTHON" -m waveclim.cli fractions --year "$YEAR" --node-start "$NODE_START" --node-stop "$NODE_STOP"

@@ -1,0 +1,16 @@
+#!/bin/bash
+#PBS -P v95
+#PBS -q normal
+#PBS -l ncpus=2
+#PBS -l mem=16GB
+#PBS -l walltime=01:00:00
+#PBS -l storage=scratch/v95+gdata/v95+gdata/ia39+gdata/xp65
+#PBS -l wd
+# Shared environment; override with qsub -v ENV_PYTHON=/path/to/python.
+module use /g/data/xp65/public/modules
+module load conda/analysis3-26.11
+set -euo pipefail
+: "${YEAR:?required}"; : "${NODE_START:?required}"; : "${NODE_STOP:?required}"
+ENV_PYTHON="${ENV_PYTHON:-python3}"
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+"$ENV_PYTHON" -m waveclim.cli monthly-fractions --year "$YEAR" --node-start "$NODE_START" --node-stop "$NODE_STOP"

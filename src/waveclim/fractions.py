@@ -35,7 +35,8 @@ def daily_fractions(hs, tp, thresholds, time_dim='time', min_hours=24):
                          for name, mask in specs.items()})
     result = result.rename({time_dim: 'day'})
     for name, threshold in thresholds.data_vars.items():
-        result[name] = threshold.astype('float32')
+        # float64, so stored thresholds reproduce the strict comparisons above.
+        result[name] = threshold.astype('float64')
     result.attrs['fraction_denominator'] = '24 model hourly time steps'
     result.attrs['percentile_reference'] = 'hourly Hs, all months combined'
     result.attrs['invalid_values'] = 'NaN/CF missing values replaced with 0'
@@ -48,7 +49,7 @@ def monthly_sums(daily):
     metrics = [k for k in daily.data_vars if k.startswith(('hs_gt_', 'hs_lt_', 'tp_gt_'))]
     monthly = daily[metrics].resample(day='MS').sum(min_count=1).rename({'day': 'month'})
     for key in daily.data_vars:
-        if key.startswith(('p10_', 'p90_')):
+        if key == 'depth' or key.startswith(('p10_', 'p90_')):
             monthly[key] = daily[key]
     monthly.attrs['aggregation'] = 'sum of daily fractions, units equivalent 24-hour days'
     return monthly

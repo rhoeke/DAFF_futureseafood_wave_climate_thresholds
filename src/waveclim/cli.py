@@ -5,16 +5,19 @@ import numpy as np
 import xarray as xr
 from .io import config, manifest, daily_path, threshold_path, metrics_path
 from .core import monthly_metrics
+from .labels import relabel
+from .percentiles import packed_quantiles, read_packed
 from .fractions import daily_fractions, monthly_sums
-from .io import fractions_path, monthly_fraction_path, tp_manifest
+from .io import (check_nodes, check_settings, fractions_path, monthly_fraction_path, node_depth,
+                 open_nc, save, settings, tp_manifest)
 
 
 def inspect(cfg, year):
-    path = manifest(cfg['manifest'])[year]
-    with xr.open_dataset(path, decode_times=True) as ds:
+    path = manifest(cfg['hs_manifest'])[year]
+    with open_nc(path, decode_times=True) as ds:
         print('PATH:', path)
         print(ds)
-        var = ds[cfg['variable']]
+        var = ds[cfg['hs_variable']]
         print('SHAPE:', var.shape, 'DTYPE:', var.dtype)
         print('CHUNKS:', var.encoding.get('chunksizes'))
         print('COMPRESSION:', {k: var.encoding.get(k) for k in ['zlib','complevel','shuffle']})
@@ -22,14 +25,14 @@ def inspect(cfg, year):
 
 
 def daily(cfg, year):
-    src = manifest(cfg['manifest'])[year]
+    src = manifest(cfg['hs_manifest'])[year]
     dst = daily_path(cfg, year)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
         raise FileExistsError(dst)
     t, n = cfg['time_dim'], cfg['node_dim']
-    with xr.open_dataset(src, chunks={n: cfg['node_chunk']}) as ds:
-        h = ds[cfg['variable']].transpose(t, n)
+    with open_nc(src, chunks={n: cfg['node_chunk']}) as ds:
+        h = ds[cfg['hs_variable']].transpose(t, n)
         # Count finite hourly samples to prevent partial days appearing complete.
         counts = h.notnull().resample({t: '1D'}).sum()
         maxima = h.resample({t: '1D'}).max(skipna=True)
@@ -52,47 +55,59 @@ def daily(cfg, year):
 
 def load_daily(cfg, year, start, stop):
     path = daily_path(cfg, year)
-    with xr.open_dataset(path) as ds:
+    with open_nc(path) as ds:
         arr = ds['hs_daily_max'].isel({cfg['node_dim']: slice(start, stop)}).load()
     return arr
+
+
+def depth_attrs(cfg):
+    return {'depth_mask': 'calculated only where static depth > min_depth_m; NaN elsewhere',
+            'depth_source': str(cfg['depth_file'])}
 
 
 def thresholds(cfg, start, stop):
     """Node-wise P10/P90 of HOURLY Hs, with invalid values treated as zero.
 
-    Memory-bound reference implementation: loads one node block across all years.
-    Benchmark on a small block before using on the full mesh.
+    Nodes no deeper than min_depth are not calculated and are NaN.
+    Hourly values stay in the source's packed dtype (uint16 for CCHaPS) and are
+    decoded a few nodes at a time, so peak memory is about
+    hours * nodes * 2 bytes, plus one decoded sub-block.
     """
     dst = threshold_path(cfg, start, stop)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
         raise FileExistsError(dst)
-    t, n = cfg['time_dim'], cfg['node_dim']
-    years = sorted(manifest(cfg['manifest']))
-    if not set(range(cfg['baseline_start'], cfg['baseline_end'] + 1)).issubset(years):
-        raise ValueError('2001-2020 baseline years missing from manifest')
-    pieces = []
-    for year in years:
-        path = manifest(cfg['manifest'])[year]
-        with xr.open_dataset(path) as ds:
-            v = ds[cfg['variable']].isel({n: slice(start, stop)}).transpose(t, n)
-            # Include NaNs and CF-decoded fill values as zeros in the distribution.
-            pieces.append(v.fillna(0).load())
-    data = xr.concat(pieces, dim=t)
-    period = data.sel({t: slice(f"{cfg['baseline_start']}-01-01",
-                                 f"{cfg['baseline_end']}-12-31")})
-    if period.sizes[t] == 0:
-        raise ValueError('Empty 2001-2020 hourly baseline')
-    result = xr.Dataset()
-    for label, arr in [('full', data), ('2001_2020', period)]:
-        for q, name in [(0.1, 'p10'), (0.9, 'p90')]:
-            result[f'{name}_{label}'] = (arr.quantile(q, dim=t, skipna=False)
-                                          .drop_vars('quantile', errors='ignore')
-                                          .astype('float32'))
+    n = cfg['node_dim']
+    sources = manifest(cfg['hs_manifest'])
+    wanted = range(cfg['hindcast_start'], cfg['hindcast_end'] + 1)
+    absent = [y for y in wanted if y not in sources]
+    if absent:
+        raise ValueError(f'Hindcast years missing from manifest: {absent}')
+    if not (cfg['hindcast_start'] <= cfg['baseline_start'] <= cfg['baseline_end'] <= cfg['hindcast_end']):
+        raise ValueError('Baseline period must lie within the hindcast period')
+    depth = node_depth(cfg, start, stop)
+    deep = depth.values > cfg['min_depth']
+    out = {f'{p}_{tag}': np.full(stop - start, np.nan)
+           for tag in ('full', '2001_2020') for p in ('p10', 'p90')}
+    if deep.any():
+        packed, scale, years, nodes = read_packed(
+            [sources[y] for y in wanted], cfg['hs_variable'], cfg['time_dim'], n, start, stop, deep)
+        check_nodes(cfg, depth, nodes)
+        if set(np.unique(years)) != set(wanted):
+            raise ValueError('Years in the Hs files do not match the hindcast period')
+        in_baseline = (years >= cfg['baseline_start']) & (years <= cfg['baseline_end'])
+        for tag, take in [('full', None), ('2001_2020', in_baseline)]:
+            # Keep float64: rounding to float32 breaks strict comparison with equal Hs.
+            p10, p90 = packed_quantiles(packed, scale, (0.1, 0.9), take)
+            out[f'p10_{tag}'][deep] = p10
+            out[f'p90_{tag}'][deep] = p90
+    result = xr.Dataset({name: (n, values) for name, values in out.items()}, coords=depth.coords)
+    result['depth'] = depth
     result.attrs['percentile_reference'] = 'hourly Hs, all months combined'
     result.attrs['invalid_values'] = 'NaN/CF missing values replaced with 0'
-    result.attrs['baseline_20_year'] = f"{cfg['baseline_start']}-{cfg['baseline_end']}"
-    result.to_netcdf(dst, engine='netcdf4')
+    result.attrs.update(settings(cfg))
+    result.attrs.update(depth_attrs(cfg))
+    save(relabel(result, 'thresholds'), dst)
     print(dst)
 
 
@@ -102,7 +117,7 @@ def metrics(cfg, year, start, stop):
     if dst.exists():
         raise FileExistsError(dst)
     t, n = cfg['time_dim'], cfg['node_dim']
-    years = sorted(manifest(cfg['manifest']))
+    years = sorted(manifest(cfg['hs_manifest']))
     if year not in years:
         raise ValueError(f'Year {year} absent from manifest')
     arr = load_daily(cfg, year, start, stop)
@@ -118,7 +133,7 @@ def metrics(cfg, year, start, stop):
     dates = joined[t].values.astype('datetime64[D]')
     calendar = np.arange(dates[0], dates[-1] + np.timedelta64(1, 'D'), np.timedelta64(1, 'D'))
     joined = joined.reindex({t: calendar.astype('datetime64[ns]')})
-    with xr.open_dataset(threshold_path(cfg, start, stop)) as td:
+    with open_nc(threshold_path(cfg, start, stop)) as td:
         ps = [td[key].values for key in ['p10_full','p90_full','p10_2001_2020','p90_2001_2020']]
     values = joined.values
     output = monthly_metrics(values, joined[t].values, *ps, target_year=year)
@@ -132,27 +147,42 @@ def metrics(cfg, year, start, stop):
 
 
 def fraction_stage(cfg, year, start, stop):
-    """Read one year's Hs and Tp for one node block; write daily fractions."""
+    """Read one year's Hs and Tp for one node block; write daily fractions.
+
+    Nodes no deeper than min_depth are not calculated and are NaN.
+    """
     dst = fractions_path(cfg, year, start, stop)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
         raise FileExistsError(dst)
     t, n = cfg['time_dim'], cfg['node_dim']
-    hs_file = manifest(cfg['manifest'])[year]
+    hs_file = manifest(cfg['hs_manifest'])[year]
     tp_file = tp_manifest(cfg)[year]
-    with xr.open_dataset(hs_file) as hd, xr.open_dataset(tp_file) as pd:
-        hs = hd[cfg['variable']].isel({n: slice(start, stop)}).transpose(t, n).fillna(0).load()
-        tp = pd[cfg['tp_variable']].isel({n: slice(start, stop)}).transpose(t, n).fillna(0).load()
+    depth = node_depth(cfg, start, stop)
+    deep = np.flatnonzero(depth.values > cfg['min_depth'])
+    # With no deep node, read only the time axis.
+    block = slice(start, stop) if deep.size else slice(start, start)
+    with open_nc(hs_file) as hd, open_nc(tp_file) as pd:
+        hs = hd[cfg['hs_variable']].isel({n: block}).transpose(t, n).load()
+        tp = pd[cfg['tp_variable']].isel({n: block}).transpose(t, n).load()
         if not hs[n].identical(tp[n]):
             raise ValueError('Hs and Tp node coordinates differ')
-        with xr.open_dataset(threshold_path(cfg, start, stop)) as td:
-            threshold = td.load()
-        result = daily_fractions(hs, tp, threshold, time_dim=t,
-                                 min_hours=cfg.get('min_hours_per_day', 24))
+        with open_nc(threshold_path(cfg, start, stop)) as td:
+            check_settings(cfg, threshold_path(cfg, start, stop), td.attrs)
+            threshold = td.drop_vars('depth').load()
+        if deep.size:
+            check_nodes(cfg, depth, hs[n])
+        result = daily_fractions(hs.isel({n: deep}), tp.isel({n: deep}), threshold.isel({n: deep}),
+                                 time_dim=t, min_hours=cfg.get('min_hours_per_day', 24))
+        # Put shallow nodes back as NaN.
+        result = result.reindex({n: depth[n]}).assign_coords(depth.coords)
+        result['depth'] = depth
+        result.attrs.update(settings(cfg))
+        result.attrs.update(depth_attrs(cfg))
         result.attrs['hs_source'] = hs_file
         result.attrs['tp_source'] = tp_file
-        result.to_netcdf(dst, engine='netcdf4', encoding={k: {'zlib': True, 'complevel': 2}
-                                                            for k in result.data_vars})
+        save(relabel(result, 'daily'), dst,
+             encoding={k: {'zlib': True, 'complevel': 2} for k in result.data_vars})
     print(dst)
 
 
@@ -162,11 +192,13 @@ def monthly_fraction_stage(cfg, year, start, stop):
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
         raise FileExistsError(dst)
-    with xr.open_dataset(src) as ds:
+    with open_nc(src) as ds:
+        check_settings(cfg, src, ds.attrs)
         result = monthly_sums(ds).load()
-    result.to_netcdf(dst, engine='netcdf4', encoding={k: {'zlib': True, 'complevel': 2}
-                                                        for k in result.data_vars})
+    save(relabel(result, 'monthly'), dst,
+         encoding={k: {'zlib': True, 'complevel': 2} for k in result.data_vars})
     print(dst)
+
 
 def main():
     p = argparse.ArgumentParser()
@@ -179,13 +211,30 @@ def main():
         if name in ['thresholds','metrics','fractions','monthly-fractions']:
             q.add_argument('--node-start', type=int, required=True)
             q.add_argument('--node-stop', type=int, required=True)
+    q = sub.add_parser('batch', help='thresholds, daily and monthly files for many node blocks')
+    q.add_argument('--blocks', help='inclusive range of block numbers, e.g. 0-9 (default: whole mesh)')
+    q.add_argument('--years', help='inclusive range of output years (default: whole hindcast)')
+    q.add_argument('--workers', type=int, default=1, help='blocks processed at once')
+    q = sub.add_parser('merge', help='join all node blocks into one daily and one monthly file per year')
+    q.add_argument('--years', help='inclusive range of years (default: whole hindcast)')
+    q.add_argument('--out-dir', required=True)
+    q.add_argument('--workers', type=int, default=1, help='files written at once')
     args = p.parse_args(); cfg = config(args.config)
     if args.command == 'inspect': inspect(cfg, args.year)
     elif args.command == 'daily': daily(cfg, args.year)
     elif args.command == 'thresholds': thresholds(cfg, args.node_start, args.node_stop)
     elif args.command == 'metrics': metrics(cfg, args.year, args.node_start, args.node_stop)
     elif args.command == 'fractions': fraction_stage(cfg, args.year, args.node_start, args.node_stop)
-    else: monthly_fraction_stage(cfg, args.year, args.node_start, args.node_stop)
+    elif args.command == 'monthly-fractions':
+        monthly_fraction_stage(cfg, args.year, args.node_start, args.node_stop)
+    else:
+        from . import batch
+        if args.command == 'batch':
+            failed = batch.run_batch(cfg, args.blocks, args.years, args.workers)
+        else:
+            failed = batch.run_merge(cfg, args.out_dir, args.years, args.workers)
+        if failed:
+            raise SystemExit(f'{failed} task(s) failed; rerun the same command to resume')
 
 if __name__ == '__main__':
     main()
