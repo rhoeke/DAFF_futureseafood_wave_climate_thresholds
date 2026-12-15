@@ -29,3 +29,13 @@ def threshold_path(cfg, start, stop):
 
 def metrics_path(cfg, year, start, stop):
     return Path(cfg['output_root']) / 'monthly' / f'metrics_{year}_nodes_{start:07d}_{stop:07d}.nc'
+
+
+def fractions_path(cfg, year, start, stop):
+    return Path(cfg['output_root']) / 'daily' / f'fractions_{year}_nodes_{start:07d}_{stop:07d}.nc'
+
+def monthly_fraction_path(cfg, year, start, stop):
+    return Path(cfg['output_root']) / 'monthly' / f'fractions_{year}_nodes_{start:07d}_{stop:07d}.nc'
+
+def tp_manifest(cfg):
+    return manifest(cfg['tp_manifest'])

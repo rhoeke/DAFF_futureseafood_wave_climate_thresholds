@@ -1,6 +1,8 @@
 # Edit these after inspecting a representative yearly file.
 input_glob: "/g/data/ia39/WP3/release/CCHaPS/release/WP3/cchaps/CSIRO/hindcast/ERA5/BARRA-R2_ORAS5_TPXO_WHACS/BARRA-R2_WHACS/SCHISM-WWMIII-v5.9/national-mesh/1hr/hs/*.nc"
 variable: "hs"
+tp_variable: "tp"
+tp_manifest: "config/tp_manifest.csv"
 time_dim: "time"
 node_dim: "node"
 output_root: "/scratch/v95/wave-climate-analysis"

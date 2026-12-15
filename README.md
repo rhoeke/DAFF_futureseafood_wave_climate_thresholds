@@ -1,53 +1,92 @@
 # Wave climate analysis: Gadi prototype scaffold
 
-**Status: tested small-array numerical kernel; Gadi integration is NOT yet validated.**
+**Status:** Small-array tests implemented; Gadi source-file integration and HPC performance are **not yet validated**. Project already copied to `/g/data/v95/hoe01e/wave-climate-analysis`.
 
-## Scientific outputs
-- Monthly rough-wave days: daily maximum Hs strictly > 2.5 m.
-- Monthly high-wave days: daily maximum Hs strictly > 6.0 m.
-- Monthly low-decile frequency (% of valid days): daily maximum strictly < node P10.
-- Monthly top-decile frequency (%): daily maximum strictly > node P90.
-- Monthly wave-spell days: daily maximum > node P90 and at least one immediately adjacent calendar day also > P90.
-- Both percentile metrics and spell days are output for two **season-independent** baselines: all hindcast days and 2001-2020 inclusive.
-- Output per (year, month, node-block). Valid-day counts included. Missing data break spells. First/last month retained.
+## Scientific definitions
 
-## Scratch layout
-`/scratch/v95/wave-climate-analysis/{daily_max,thresholds,monthly}`.
-NCI scratch is subject to purge and is not backed up; archive final scientific products elsewhere.
+Input: hourly significant wave height **Hs (m)** and peak period **Tp (s)** at each mesh node, stored in yearly NetCDF files by variable.
 
-## Set up on Gadi
-1. Clone/unzip the repository somewhere accessible to compute nodes, preferably project `/g/data` (not the 10 GiB home quota).
-2. Edit `config/hindcast_manifest.csv` to give **one explicit year,path row per file**, and `config/hindcast.yaml` to match variable and dimension names. Remove commented example lines if desired.
-3. Inspect `module avail python3`; load an available pinned Python module. Create an environment on permitted project storage with the required packages. Example: `python3 -m venv /g/data/PROJECT/USER/venvs/waveclim` then activate it and `python -m pip install -e '.[test]'`. Install dependencies only where network/package access is permitted; compute nodes generally have no internet.
-4. `pytest -q`; `waveclim inspect --year 2001` (after config edit).
-5. Benchmark one yearly daily job before submitting many. Edit PBS `#PBS -l storage=` to include the actual input gdata project; `#PBS -P v95` assumes v95 compute allocation is authorised.
+### Percentile thresholds
+Four node-specific, **month-independent** thresholds are calculated from the distribution of **hourly Hs**:
+- P10 and P90 for all available hindcast days.
+- P10 and P90 for **2001–2020 inclusive**.
 
-## Commands (run in repo root)
-```
+These four thresholds are included as node variables in **both daily and monthly output files**. They are applied to hourly Hs values when calculating the daily fractions. Daily maxima are **not used** for thresholds or final metrics.
+
+### Final daily output: fraction of a 24-hour day
+
+For each day and node, count the number of hourly samples satisfying each condition and divide by **24**. For example, 12 hours with Hs > 4 m gives **0.5**.
+
+| Output variable | Strict hourly condition |
+|---|---|
+| `hs_gt_1p1` | Hs > 1.1 m |
+| `hs_gt_1p5` | Hs > 1.5 m |
+| `hs_gt_2p5` | Hs > 2.5 m |
+| `hs_gt_4p0` | Hs > 4 m |
+| `hs_gt_7p0` | Hs > 7 m |
+| `tp_gt_11_hs_gt_1` | Tp > 11 s **and** Hs > 1 m |
+| `tp_gt_14_hs_gt_0p5` | Tp > 14 s **and** Hs > 0.5 m |
+| `hs_lt_p10_full`, `hs_lt_p10_2001_2020` | Hs < node P10 (two baselines) |
+| `hs_gt_p90_full`, `hs_gt_p90_2001_2020` | Hs > node P90 (two baselines) |
+
+There are **11 daily fraction variables** (5 absolute Hs, 2 combined Tp/Hs, 4 percentile). All comparisons are strict. NaN and CF-decoded missing-value placeholders in model Hs/Tp are replaced with **zero** before calculation. A complete day requires 24 hourly **time steps**; absent time steps are not silently invented. With fewer than 24 time steps, the daily result is NaN.
+
+### Final monthly output
+
+For every node, **sum the daily fractions** in each calendar month, separately for each of the 11 conditions. Monthly values are in **equivalent 24-hour days**, not percentages or counts of days with a daily-maximum exceedance. A month with no valid daily fractions is NaN. Partial months with some valid days are retained and should be flagged for coverage before scientific use.
+
+The earlier rough/high-wave-day and consecutive-day spell metrics are **superseded** and are no longer part of the requested final output. Legacy code remains in the scaffold for now but should not be used for production.
+
+## Data locations
+
+- Repository: `/g/data/v95/hoe01e/wave-climate-analysis`
+- Daily maxima: **not required**; old `/scratch/v95/wave-climate-analysis/daily_max/` files are legacy and can be removed after review
+- Baseline thresholds: `/scratch/v95/wave-climate-analysis/thresholds/`
+- Final daily fractions (prototype location): `/scratch/v95/wave-climate-analysis/daily/`
+- Final monthly sums (prototype location): `/scratch/v95/wave-climate-analysis/monthly/`
+
+**Archive final daily/monthly scientific outputs to persistent project storage.** NCI scratch is subject to purge and is not backed up.
+
+## Set up on Gadi (repository already in place)
+
+1. Edit `config/hindcast_manifest.csv` for yearly Hs files, `config/tp_manifest.csv` for yearly Tp files, and `config/hindcast.yaml` for actual variable/dimension names and paths.
+2. Check `module avail python3`, select an available Python module, and create an environment on permitted project storage. Example: `python3 -m venv /g/data/v95/hoe01e/venvs/waveclim`; activate it and run `python -m pip install -e '.[test]'` where package installation is permitted.
+3. Run `pytest -q` and `waveclim inspect --year 2001` after configuring inputs.
+4. Validate Hs/Tp timestamps and node alignment, then benchmark one small node block before scaling. Replace `gdata/REPLACE_PROJECT` in PBS scripts with the source input storage project(s). `#PBS -P v95` assumes authorised compute allocation.
+
+## Processing order (run from repository root)
+
+```bash
 waveclim inspect --year 2001
-waveclim daily --year 2001
+# After inspecting data, calculate hourly percentiles for each node block:
 waveclim thresholds --node-start 0 --node-stop 1000
-waveclim metrics --year 2001 --node-start 0 --node-stop 1000
+# After the matching threshold block exists, calculate hourly-based daily fractions:
+waveclim fractions --year 2001 --node-start 0 --node-stop 1000
+# Then sum daily fractions to monthly values:
+waveclim monthly-fractions --year 2001 --node-start 0 --node-stop 1000
 ```
-`thresholds` requires daily files for **all manifest years**; `metrics` requires matching threshold block. Start with a **small test manifest** and complete daily files for those years. The 2001-2020 threshold will use only years present in the manifest, so production must verify all 20 years are present.
 
-PBS examples (replace `/g/data/PROJECT/USER/venvs/waveclim/bin/python`):
+`thresholds` reads **hourly Hs** from all manifest years directly. Ensure the full 2001–2020 inventory is present before production. The old `waveclim metrics` command is legacy and does **not** produce the new scientific outputs.
+
+PBS examples (replace Python path and input project in the PBS scripts):
+
+```bash
+qsub -v NODE_START=0,NODE_STOP=1000,ENV_PYTHON=/g/data/v95/hoe01e/venvs/waveclim/bin/python pbs/thresholds.pbs
+qsub -v YEAR=2001,NODE_START=0,NODE_STOP=1000,ENV_PYTHON=/g/data/v95/hoe01e/venvs/waveclim/bin/python pbs/fractions.pbs
+qsub -v YEAR=2001,NODE_START=0,NODE_STOP=1000,ENV_PYTHON=/g/data/v95/hoe01e/venvs/waveclim/bin/python pbs/monthly-fractions.pbs
 ```
-qsub -v YEAR=2001,ENV_PYTHON=/g/data/PROJECT/USER/venvs/waveclim/bin/python pbs/daily.pbs
-qsub -v NODE_START=0,NODE_STOP=1000,ENV_PYTHON=/g/data/PROJECT/USER/venvs/waveclim/bin/python pbs/thresholds.pbs
-qsub -v YEAR=2001,NODE_START=0,NODE_STOP=1000,ENV_PYTHON=/g/data/PROJECT/USER/venvs/waveclim/bin/python pbs/monthly.pbs
-```
-Submit only after dependencies finish successfully. For production, partition nodes into disjoint blocks and run thresholds before monthly jobs. Do not run concurrent jobs writing the same output file.
+
+Submit jobs **only after their dependencies succeed**. For production, partition nodes into disjoint blocks. Do not run concurrent writers to the same output file.
 
 ## Important pre-production checks
-- Source file metadata, time coordinate (UTC or local), daily boundaries, regular hourly sampling, CF calendar, and node coordinates have not been inspected. Current prototype assumes NumPy-compatible Gregorian datetimes and midnight-aligned hourly samples.
-- `min_hours_per_day=24` marks partial days missing. Validate duplicate/missing hourly timestamps; `resample` count alone does not detect duplicate hours.
-- **Do not use full baseline results until the complete 2001-2020 inventory is verified.** The prototype only rejects an entirely empty 20-year subset.
-- Full-period baseline is computed from the years in the manifest, not automatically from a specified start/end year.
-- Threshold calculation loads the entire time axis for one node block into RAM; size block to available memory and benchmark. Each threshold block reads all yearly daily files.
-- A 1-day halo is loaded from adjacent yearly daily files for event continuity. Missing yearly files are not silently synthesised.
-- NetCDF daily-max writing is single-writer per year and may be I/O-bound. Benchmark and profile before scaling.
-- For 360-day or noleap CF calendars, adapt `datetime64` calendar code and tests.
-- Percentile interpolation uses xarray/NumPy default linear quantile; record versions for reproducibility.
-- Validate coordinate equality and node ordering across yearly inputs before production; this prototype assumes consistent node order.
-- No automatic retry, checkpoint recovery, output merger, or batch dependency manager yet.
+
+- Inspect actual yearly Hs and Tp NetCDF metadata: time units/calendar/time zone, units, coordinates, compression, chunking, fill values, duplicate/missing timestamps and mesh node order.
+- Current daily-fraction implementation requires continuous, hourly, midnight-aligned NumPy `datetime64` timestamps. A missing hour currently raises an error; it must be handled explicitly before production rather than silently ignored. Non-Gregorian CF calendars require adaptation.
+- NaN/CF missing-value model values become zero. Daily fractions use a fixed denominator of 24 hourly time steps; absent timestamps remain a separate calendar-integrity error. Validate full calendar-day coverage at yearly boundaries.
+- P10/P90 thresholds are calculated from **hourly Hs**, with NaNs/CF missing values replaced by zero, and daily fractions count hourly threshold exceedances.
+- The 2001–2020 threshold code currently checks only for a nonempty reference period; it does not yet enforce completeness of all 20 years.
+- Full-period baseline is defined by the Hs manifest, not automatically by a hard-coded start/end year.
+- Percentile calculation loads the complete **hourly** time axis for one node block; benchmark memory and use small node blocks (e.g. 100-500 nodes initially). Quantile interpolation uses Xarray/NumPy defaults; record versions.
+- Final output presently consists of **per-year, per-node-block NetCDF files**, not consolidated mesh-wide files. A merge/archival workflow and monthly coverage flags remain to be implemented.
+- Validate Tp variable units (seconds), Hs units (metres), matching hourly timestamps and node order. Check that non-NaN sentinel placeholders are decoded as missing by Xarray; otherwise explicitly configure them before replacing with zero.
+- No automatic retry, checkpoint recovery, or PBS dependency manager is provided. Prototype PBS resource requests are illustrative and need benchmarking.
