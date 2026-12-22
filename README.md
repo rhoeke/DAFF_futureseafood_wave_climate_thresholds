@@ -1,12 +1,19 @@
-# Wave climate analysis
+# Threshold-based wave climate analysis to support DAFF 
 
 Daily and monthly wave climate metrics, 1981–2025, calculated from the hourly CCHaPS hindcast (SCHISM-WWMIII) at every node of its Australian mesh deeper than 1 m. Runs on NCI Gadi.
 
+This work is based on the "Engineering specs/Generic-gear thresholds” table (the engineering specs summary word document) attached to an email on 14 Dec, 2026.
+
 **Status:** the production run was completed and checked on 16 December 2026. `CLAUDE.md` is the authoritative scientific specification. `docs/scaffold-review.md` records how the code was reviewed, tested and run.
+
+## Input
+
+CCHaPS (https://data.csiro.au/collection/csiro:65669): hourly significant wave height **Hs (m)** and peak period **Tp (s)** at each mesh node, stored in yearly NetCDF files by variable.
+
 
 ## Output dataset
 
-Location: `/g/data/v95/hoe01e/wave-climate-output` (90 files, 88 GB)
+Location: `/g/data/v95/hoe01e/DAFF/wave-climate-output` (90 files, 88 GB)
 
 | Files | Time steps per file | Metric units |
 |---|---|---|
@@ -16,7 +23,6 @@ Location: `/g/data/v95/hoe01e/wave-climate-output` (90 files, 88 GB)
 Each file covers the whole mesh of 1,425,188 nodes (dimension `nSCHISM_hgrid_node`), in the same order as the CCHaPS files.
 
 ### Metrics
-
 | Variable | Hourly condition |
 |---|---|
 | `hs_gt_1p1` | Hs > 1.1 m |
@@ -35,12 +41,18 @@ Both daily and monthly files also contain:
 - `depth`: static depth (m, positive down, below mean sea level)
 - `SCHISM_hgrid_node_x`, `SCHISM_hgrid_node_y`: longitude and latitude
 
+### Percentile thresholds
+Four node-specific, **month-independent** thresholds are calculated from the distribution of **hourly Hs**:
+- P10 and P90 for all available hindcast days.
+- P10 and P90 for **2001–2020 inclusive** - used for comparison with CCHaPS 20-year timeslice projections.
+
+
 ### Example
 
 ```python
 import xarray as xr
 
-root = '/g/data/v95/hoe01e/wave-climate-output'
+root = '/g/data/v95/hoe01e/DAFF/wave-climate-output'
 ds = xr.open_dataset(f'{root}/monthly/waveclim_monthly_2001.nc')
 annual_days = ds['hs_gt_2p5'].sum('month', skipna=False)  # NaN where depth <= 1 m
 ```
@@ -55,6 +67,7 @@ Two notebooks are provided in `notebooks/` for exploratory checks and map-based 
 They target `/g/data/v95/hoe01e/wave-climate-output/daily` and `/g/data/v95/hoe01e/wave-climate-output/monthly` directly, and use Cartopy/Matplotlib map styling suited to the unstructured SCHISM node outputs.
 
 Keep `skipna=False` in sums. Otherwise Xarray turns the masked nodes into zeros.
+
 
 ## Definitions
 
@@ -160,3 +173,4 @@ The CCHaPS Hs and Tp files have an incorrect `valid_max` of 50 in packed units. 
 **Legacy, not for production:** the `daily` and `metrics` commands, `src/waveclim/core.py`, `tests/test_core.py`, `pbs/daily.pbs` and `pbs/monthly.pbs`. They calculate daily maxima and spell metrics that are no longer part of the specification.
 
 The block files left on `/scratch` from the December 2026 run still have incorrect units and descriptions. Use the merged files.
+
